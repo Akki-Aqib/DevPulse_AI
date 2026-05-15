@@ -1,0 +1,92 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  API_IMAGE: ghcr.io/${{ github.repository }}/api
+  AI_IMAGE: ghcr.io/${{ github.repository }}/ai
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v2
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo lint typecheck
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./apps/api/Dockerfile
+          push: true
+          tags: ${{ env.API_IMAGE }}:${{ github.sha }},${{ env.API_IMAGE }}:latest
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./apps/ai/Dockerfile
+          push: true
+          tags: ${{ env.AI_IMAGE }}:${{ github.sha }},${{ env.AI_IMAGE }}:latest
+
+  deploy-web:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v2
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo build --filter=@devpulse/web
+      - run: npx -y vercel --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+  deploy-services:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy API to Railway
+        run: |
+          curl -X POST "${{ secrets.RAILWAY_DEPLOY_WEBHOOK_API }}" \
+            -H "Content-Type: application/json" \
+            -d '{"image":"${{ env.API_IMAGE }}:${{ github.sha }}"}'
+
+      - name: Deploy AI to Railway
+        run: |
+          curl -X POST "${{ secrets.RAILWAY_DEPLOY_WEBHOOK_AI }}" \
+            -H "Content-Type: application/json" \
+            -d '{"image":"${{ env.AI_IMAGE }}:${{ github.sha }}"}'
+
+      - name: Health check
+        run: |
+          sleep 30
+          curl -f "${{ secrets.API_HEALTH_URL }}/health" || exit 1
