@@ -4,7 +4,7 @@ async function setup() {
   // Try connecting to existing devpulse DB first
   try {
     const client = new pg.Client({
-      connectionString: "postgresql://devpulse:devpulse@localhost:5432/devpulse",
+      connectionString: "postgresql://devpulse:devpulse@localhost:5433/devpulse",
     });
     await client.connect();
     await client.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
@@ -22,7 +22,7 @@ async function setup() {
     try {
       const admin = new pg.Client({
         host: "localhost",
-        port: 5432,
+        port: 5433,
         user: "postgres",
         password: pass,
         database: "postgres",
@@ -40,7 +40,7 @@ async function setup() {
 
       // Now connect to devpulse DB and enable extension
       const client = new pg.Client({
-        connectionString: "postgresql://devpulse:devpulse@localhost:5432/devpulse",
+        connectionString: "postgresql://devpulse:devpulse@localhost:5433/devpulse",
       });
       await client.connect();
       await client.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
