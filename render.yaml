@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: devpulse-api
+    env: node
+    buildCommand: pnpm install && pnpm --filter @devpulse/api run build
+    startCommand: pnpm --filter @devpulse/api run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: devpulse-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: devpulse-redis
+          property: connectionString
+      # Other variables should be added in the Render dashboard (e.g. OPENAI_API_KEY)
+  
+databases:
+  - name: devpulse-db
+    databaseName: devpulse
+    user: devpulse
+
+  - type: redis
+    name: devpulse-redis
