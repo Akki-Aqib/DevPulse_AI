@@ -38,6 +38,7 @@ export interface MockRepo {
     errorMessage: string | null;
     status: string;
   } | null;
+  lastCommitSummary?: string | null;
 }
 
 export interface MockSession {
@@ -290,6 +291,28 @@ export function parseGitHubUrl(url: string): { owner: string; repo: string } | n
   return null;
 }
 
+export function parseGitHubProfileUrl(url: string): string | null {
+  const cleaned = url.replace(/\/$/, '').replace(/\.git$/, '').trim();
+  
+  // Pattern 1: https://github.com/username
+  const fullUrlPattern = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([a-zA-Z0-9-]+)$/i;
+  const match = cleaned.match(fullUrlPattern);
+  if (match && match[1]) {
+    const reservedWords = ['features', 'pulls', 'explore', 'notifications', 'search', 'settings', 'trending', 'marketplace', 'organizations'];
+    if (!reservedWords.includes(match[1].toLowerCase())) {
+      return match[1];
+    }
+  }
+  
+  // Pattern 2: just a username (no slashes, no dots, length >= 1)
+  const usernamePattern = /^[a-zA-Z0-9-]+$/;
+  if (usernamePattern.test(cleaned)) {
+    return cleaned;
+  }
+  
+  return null;
+}
+
 // ─── Mock API Functions ─────────────────────────────────────────
 
 export const mockApi = {
@@ -511,6 +534,173 @@ export const mockApi = {
     return msg;
   },
 
+  getRepoGraph(repoId: string) {
+    const nodes = [
+      { id: "apps/web/src/app/page.tsx", label: "page.tsx", type: "file", language: "typescript" },
+      { id: "apps/web/src/app/page.tsx:LandingPage", label: "LandingPage", type: "function", file: "apps/web/src/app/page.tsx", line_start: 71, line_end: 500 },
+      { id: "apps/web/src/components/ui/smiley-nav.tsx", label: "smiley-nav.tsx", type: "file", language: "typescript" },
+      { id: "apps/web/src/components/ui/smiley-nav.tsx:SmileyNav", label: "SmileyNav", type: "function", file: "apps/web/src/components/ui/smiley-nav.tsx", line_start: 18, line_end: 110 },
+      { id: "apps/web/src/components/ui/cobe-globe-analytics.tsx", label: "cobe-globe-analytics.tsx", type: "file", language: "typescript" },
+      { id: "apps/web/src/components/ui/cobe-globe-analytics.tsx:GlobeAnalytics", label: "GlobeAnalytics", type: "function", file: "apps/web/src/components/ui/cobe-globe-analytics.tsx", line_start: 35, line_end: 190 },
+      
+      { id: "apps/api/src/server.ts", label: "server.ts", type: "file", language: "typescript" },
+      { id: "apps/api/src/app.ts", label: "app.ts", type: "file", language: "typescript" },
+      { id: "apps/api/src/routes/repositories.ts", label: "repositories.ts", type: "file", language: "typescript" },
+      { id: "apps/api/src/workers/indexing.worker.ts", label: "indexing.worker.ts", type: "file", language: "typescript" },
+      
+      { id: "apps/ai/app/main.py", label: "main.py", type: "file", language: "python" },
+      { id: "apps/ai/app/routers/index.py", label: "index.py", type: "file", language: "python" },
+      { id: "apps/ai/app/routers/query.py", label: "query.py", type: "file", language: "python" },
+      { id: "apps/ai/app/routers/graph.py", label: "graph.py", type: "file", language: "python" },
+      { id: "apps/ai/app/services/chunker.py", label: "chunker.py", type: "file", language: "python" },
+      { id: "apps/ai/app/services/imports_parser.py", label: "imports_parser.py", type: "file", language: "python" },
+    ];
+
+    const edges = [
+      { id: "web_page_to_smiley_nav", source: "apps/web/src/app/page.tsx", target: "apps/web/src/components/ui/smiley-nav.tsx", type: "import" },
+      { id: "web_page_to_cobe_globe", source: "apps/web/src/app/page.tsx", target: "apps/web/src/components/ui/cobe-globe-analytics.tsx", type: "import" },
+      
+      { id: "web_page_contains_landing", source: "apps/web/src/app/page.tsx", target: "apps/web/src/app/page.tsx:LandingPage", type: "contains" },
+      { id: "smiley_nav_contains_smiley", source: "apps/web/src/components/ui/smiley-nav.tsx", target: "apps/web/src/components/ui/smiley-nav.tsx:SmileyNav", type: "contains" },
+      { id: "cobe_globe_contains_globe", source: "apps/web/src/components/ui/cobe-globe-analytics.tsx", target: "apps/web/src/components/ui/cobe-globe-analytics.tsx:GlobeAnalytics", type: "contains" },
+      
+      { id: "api_server_to_app", source: "apps/api/src/server.ts", target: "apps/api/src/app.ts", type: "import" },
+      { id: "api_app_to_repos_route", source: "apps/api/src/app.ts", target: "apps/api/src/routes/repositories.ts", type: "import" },
+      { id: "api_worker_to_ai_service", source: "apps/api/src/workers/indexing.worker.ts", target: "apps/ai/app/routers/index.py", type: "import" },
+      
+      { id: "ai_main_to_index_route", source: "apps/ai/app/main.py", target: "apps/ai/app/routers/index.py", type: "import" },
+      { id: "ai_main_to_query_route", source: "apps/ai/app/main.py", target: "apps/ai/app/routers/query.py", type: "import" },
+      { id: "ai_main_to_graph_route", source: "apps/ai/app/main.py", target: "apps/ai/app/routers/graph.py", type: "import" },
+      { id: "ai_index_route_to_chunker", source: "apps/ai/app/routers/index.py", target: "apps/ai/app/services/chunker.py", type: "import" },
+      { id: "ai_index_route_to_parser", source: "apps/ai/app/routers/index.py", target: "apps/ai/app/services/imports_parser.py", type: "import" },
+      { id: "ai_graph_route_to_parser", source: "apps/ai/app/routers/graph.py", target: "apps/ai/app/services/imports_parser.py", type: "import" },
+    ];
+
+    return { nodes, edges };
+  },
+
+  getRepoDiagram(repoId: string) {
+    return `graph TD
+    subgraph Web App [Next.js Web Client]
+        page[page.tsx] --> smiley[smiley-nav.tsx]
+        page --> globe[cobe-globe-analytics.tsx]
+    end
+    
+    subgraph Express API [Main API Server]
+        server[server.ts] --> app[app.ts]
+        app --> routes[repositories.ts]
+        worker[indexing.worker.ts]
+    end
+    
+    subgraph AI Service [FastAPI & LLM Ingestion]
+        main[main.py] --> idx[index.py]
+        main --> query[query.py]
+        main --> graph[graph.py]
+        idx --> Chunker[chunker.py]
+        idx --> Parser[imports_parser.py]
+        graph --> Parser
+    end
+
+    Web App -- HTTP / WS --> Express API
+    Express API -- HTTP --> AI Service
+    Express API -- BullMQ Jobs --> worker`;
+  },
+
+  getRepoTour(repoId: string) {
+    return [
+      {
+        file_path: "apps/web/src/app/page.tsx",
+        title: "1. Main Landing Page & Interactive Showcase",
+        explanation: "This Next.js page renders the user-facing home portal of DevPulse AI. It includes the dynamic Cobe 3D Globe Analytics panel and the Interactive Playground that lets prospective users test-drive RAG retrieval, AST parsing, and AES cypher encryption directly on the client."
+      },
+      {
+        file_path: "apps/api/src/server.ts",
+        title: "2. Express API Server Initialization",
+        explanation: "The core bootstrap file of the backend application. It establishes connections to the Postgres pool database and Redis event brokers, initializes the custom WebSocket server, and fires up the BullMQ indexing and PR-review queue workers to process async tasks."
+      },
+      {
+        file_path: "apps/api/src/workers/indexing.worker.ts",
+        title: "3. Asynchronous Codebase Indexing Worker",
+        explanation: "Handles background compilation. Downloads repository directories recursively via the GitHub Tree API, filters out build/dependency assets, sends source files to the AI chunking service, updates processing progress in real-time, and generates codebase Mermaid diagrams upon completion."
+      },
+      {
+        file_path: "apps/ai/app/routers/query.py",
+        title: "4. FastAPI RAG Pipeline Endpoint",
+        explanation: "Orchestrates the 6-stage hybrid retrieval query loop. Receives questions, vectorizes them, performs dense vector matching in Pinecone, merges sparse BM25 scores via Reciprocal Rank Fusion, builds the AST structural context blocks, and returns cited streaming LLM answers."
+      }
+    ];
+  },
+
+  getRepoHealth(repoId: string) {
+    return {
+      score: 82,
+      files: [
+        {
+          file_path: "apps/api/src/routes/repositories.ts",
+          language: "typescript",
+          complexity_score: 58,
+          test_score: 30,
+          churn_score: 90,
+          total_score: 53,
+          symbols_count: 24,
+          lines_count: 441
+        },
+        {
+          file_path: "apps/api/src/workers/indexing.worker.ts",
+          language: "typescript",
+          complexity_score: 62,
+          test_score: 30,
+          churn_score: 85,
+          total_score: 57,
+          symbols_count: 18,
+          lines_count: 396
+        },
+        {
+          file_path: "apps/ai/app/routers/query.py",
+          language: "python",
+          complexity_score: 70,
+          test_score: 100,
+          churn_score: 65,
+          total_score: 81,
+          symbols_count: 8,
+          lines_count: 236
+        },
+        {
+          file_path: "apps/web/src/app/page.tsx",
+          language: "typescript",
+          complexity_score: 85,
+          test_score: 100,
+          churn_score: 80,
+          total_score: 90,
+          symbols_count: 4,
+          lines_count: 120
+        }
+      ]
+    };
+  },
+
+  getQueryUsage() {
+    return {
+      totalQueries: 42,
+      totalTokens: 84500,
+      totalPromptTokens: 54000,
+      totalCompletionTokens: 30500,
+      totalCost: 0.7275,
+      breakdown: {
+        "gpt-4o": {
+          queries: 32,
+          tokens: 72000,
+          cost: 0.675
+        },
+        "gpt-3.5-turbo": {
+          queries: 10,
+          tokens: 12500,
+          cost: 0.0525
+        }
+      }
+    };
+  },
+
   // ─── Settings ─────────────────────────────────────────
   generateApiKey(): string {
     const state = getState();
@@ -562,6 +752,7 @@ function simulateIndexing(repoId: string) {
       repo.totalFiles = total;
       repo.lastIndexedAt = new Date().toISOString();
       repo.latestJob = null;
+      repo.lastCommitSummary = 'Integrated codebase visualizer graph router, registered pr-review BullMQ workers, and configured Mermaid renderer component for live architecture previews.';
       clearInterval(interval);
     }
 

@@ -5,6 +5,8 @@ through the chunking → embedding → vector store pipeline.
 
 from __future__ import annotations
 
+import json
+import redis
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 import structlog
@@ -13,10 +15,19 @@ from pinecone import Pinecone
 from app.core.config import settings
 from app.services.chunker import ast_chunker, count_tokens
 from app.services.embedder import embedding_service
+from app.services.imports_parser import parse_imports
 
 log = structlog.get_logger()
 
 router = APIRouter()
+
+_redis_client = None
+
+def _get_redis_client():
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    return _redis_client
 
 # ─── Pinecone client ──────────────────────────────────────────
 
@@ -109,6 +120,34 @@ async def index_file(req: IndexRequest) -> IndexResponse:
             batch = vectors[batch_start:batch_start + 100]
             index.upsert(vectors=batch, namespace=namespace)
 
+        # Step 6: Save symbol and import telemetry for the codebase graph
+        try:
+            symbols = []
+            for chunk in chunks:
+                if chunk.function_name:
+                    symbols.append({
+                        "name": chunk.function_name,
+                        "type": chunk.chunk_type,
+                        "line_start": chunk.line_start,
+                        "line_end": chunk.line_end
+                    })
+            
+            imports = parse_imports(req.content, req.language)
+            
+            r_client = _get_redis_client()
+            hash_key = f"graph:{req.repo_id}:files"
+            file_data = {
+                "symbols": symbols,
+                "imports": imports,
+                "language": req.language
+            }
+            r_client.hset(hash_key, req.file_path, json.dumps(file_data))
+            r_client.delete(f"graph:{req.repo_id}:cache")
+            r_client.delete(f"graph:{req.repo_id}:tour:cache")
+            
+        except Exception as graph_err:
+            log.warning("failed_to_save_graph_telemetry", file_path=req.file_path, error=str(graph_err))
+
         log.info(
             "index_file_complete",
             file_path=req.file_path,
@@ -135,6 +174,16 @@ async def delete_namespace(repo_id: str) -> dict[str, bool]:
     try:
         index = _get_pinecone_index()
         index.delete(delete_all=True, namespace=repo_id)
+        
+        # Clear graph telemetry keys in Redis
+        try:
+            r_client = _get_redis_client()
+            r_client.delete(f"graph:{repo_id}:files")
+            r_client.delete(f"graph:{repo_id}:cache")
+            r_client.delete(f"graph:{repo_id}:tour:cache")
+        except Exception as redis_err:
+            log.warning("failed_to_clear_redis_graph_keys", repo_id=repo_id, error=str(redis_err))
+            
         log.info("namespace_deleted", repo_id=repo_id)
         return {"deleted": True}
     except Exception as e:

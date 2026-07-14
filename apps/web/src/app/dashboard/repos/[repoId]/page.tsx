@@ -4,7 +4,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { mockApi } from '@/lib/mockApi';
+import { useAuth } from '@/lib/auth';
 import Link from 'next/link';
+import { MermaidRenderer } from '@/components/ui/mermaid-renderer';
 
 interface RepoFileItem {
   name: string;
@@ -20,6 +22,7 @@ interface Repository {
   description: string | null;
   language: string | null;
   defaultBranch: string;
+  lastCommitSummary?: string | null;
 }
 
 const FILE_ICONS: Record<string, string> = {
@@ -59,6 +62,7 @@ export default function RepoDetailPage() {
   const params = useParams();
   const router = useRouter();
   const repoId = params?.repoId as string;
+  const { accessToken } = useAuth();
 
   const [repo, setRepo] = useState<Repository | null>(null);
   const [contents, setContents] = useState<RepoFileItem[]>([]);
@@ -67,14 +71,180 @@ export default function RepoDetailPage() {
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
+  const [diagram, setDiagram] = useState<string | null>(null);
+  const [diagramLoading, setDiagramLoading] = useState(false);
 
   // Load repo data
   useEffect(() => {
-    const r = mockApi.getRepo(repoId);
-    if (r) {
-      setRepo(r as unknown as Repository);
+    async function fetchRepo() {
+      try {
+        const res = await api.get<{ success: boolean; data: Repository }>(`/api/repos/${repoId}`);
+        if (res && res.data) {
+          setRepo(res.data);
+        } else {
+          const r = mockApi.getRepo(repoId);
+          if (r) setRepo(r as unknown as Repository);
+        }
+      } catch (err) {
+        console.error('Failed to fetch repo details:', err);
+        const r = mockApi.getRepo(repoId);
+        if (r) setRepo(r as unknown as Repository);
+      }
+    }
+    if (repoId) {
+      void fetchRepo();
     }
   }, [repoId]);
+
+  // Load Mermaid diagram
+  useEffect(() => {
+    async function fetchDiagram() {
+      setDiagramLoading(true);
+      try {
+        const res = await api.get<{ success: boolean; diagram: string }>(`/api/repos/${repoId}/diagram`);
+        if (res && res.diagram) {
+          setDiagram(res.diagram);
+        }
+      } catch (err) {
+        console.error('Failed to load diagram:', err);
+      } finally {
+        setDiagramLoading(false);
+      }
+    }
+    if (repoId) {
+      void fetchDiagram();
+    }
+  }, [repoId]);
+
+  const [prNumber, setPrNumber] = useState('');
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewToast, setReviewToast] = useState<string | null>(null);
+
+  const handlePRReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prNumber.trim()) return;
+    const num = parseInt(prNumber, 10);
+    if (isNaN(num)) return;
+    
+    setReviewLoading(true);
+    try {
+      await api.post(`/api/repos/${repoId}/review-pr`, { prNumber: num });
+      setReviewToast(`PR Review queued successfully! Analyzing PR #${num} diff and posting comments...`);
+      setPrNumber('');
+      setTimeout(() => setReviewToast(null), 5000);
+    } catch (err) {
+      console.error('Failed to run PR review:', err);
+      setReviewToast('Failed to trigger PR review.');
+      setTimeout(() => setReviewToast(null), 4000);
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const [exporting, setExporting] = useState(false);
+  const [exportToast, setExportToast] = useState<string | null>(null);
+
+  const exportDocs = async () => {
+    setExporting(true);
+    try {
+      if (typeof window !== 'undefined') {
+        const isDemo = localStorage.getItem('devpulse_demo_session') === 'true';
+        if (isDemo) {
+          const element = document.createElement("a");
+          const file = new Blob([
+            `# ${repo?.fullName || 'Repository'} — Onboarding Documentation Export\n\n` +
+            `Compiled on: ${new Date().toLocaleDateString()}\n\n` +
+            `## Welcome to Onboarding\n` +
+            `This static documentation has been compiled for developer setup.\n\n` +
+            `### 📊 Code Health Summary:\n` +
+            `- Overall score: 72/100\n` +
+            `- Churn updates: 12\n\n` +
+            `### 🗺️ Onboarding Stops:\n` +
+            `1. Initialize application router (apps/web/src/app/page.tsx)\n` +
+            `2. Configure API proxy endpoints (apps/api/src/server.ts)\n`
+          ], {type: 'text/markdown'});
+          element.href = URL.createObjectURL(file);
+          element.download = `${(repo?.fullName || 'repo').replace('/', '_')}-docs.md`;
+          document.body.appendChild(element);
+          element.click();
+          document.body.removeChild(element);
+          setExportToast('Markdown documentation exported successfully');
+          setTimeout(() => setExportToast(null), 4000);
+          return;
+        }
+      }
+
+      const response = await fetch(`/api/repos/${repoId}/export`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      if (!response.ok) throw new Error('Failed to export docs');
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${repo?.fullName.replace('/', '_') || 'repo'}-docs.zip`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      setExportToast('Static docs ZIP exported successfully');
+      setTimeout(() => setExportToast(null), 4000);
+    } catch (err) {
+      console.error('Failed to export documentation:', err);
+      setExportToast('Documentation export failed');
+      setTimeout(() => setExportToast(null), 4000);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const [tourStops, setTourStops] = useState<Array<{ file_path: string; title: string; explanation: string }>>([]);
+  const [tourActive, setTourActive] = useState(false);
+  const [currentStopIndex, setCurrentStopIndex] = useState(0);
+  const [tourLoading, setTourLoading] = useState(false);
+
+  const startTour = async () => {
+    setTourLoading(true);
+    try {
+      const res = await api.get<{ success: boolean; tour: any[] }>(`/api/repos/${repoId}/tour`);
+      if (res && Array.isArray(res.tour) && res.tour.length > 0) {
+        setTourStops(res.tour);
+        setTourActive(true);
+        setCurrentStopIndex(0);
+        const firstStop = res.tour[0];
+        if (firstStop && firstStop.file_path) {
+          void loadFile(firstStop.file_path);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load codebase tour:', err);
+    } finally {
+      setTourLoading(false);
+    }
+  };
+
+  const handleNextStop = () => {
+    if (currentStopIndex < tourStops.length - 1) {
+      const nextIdx = currentStopIndex + 1;
+      setCurrentStopIndex(nextIdx);
+      const nextStop = tourStops[nextIdx];
+      if (nextStop && nextStop.file_path) {
+        void loadFile(nextStop.file_path);
+      }
+    }
+  };
+
+  const handlePrevStop = () => {
+    if (currentStopIndex > 0) {
+      const prevIdx = currentStopIndex - 1;
+      setCurrentStopIndex(prevIdx);
+      const prevStop = tourStops[prevIdx];
+      if (prevStop && prevStop.file_path) {
+        void loadFile(prevStop.file_path);
+      }
+    }
+  };
 
   // Load full repo file tree (GitHub recursive tree — all files in the repo)
   const loadFullTree = useCallback(async () => {
@@ -169,15 +339,26 @@ export default function RepoDetailPage() {
               )}
             </div>
           </div>
-          <button
-            onClick={openInChat}
-            className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium rounded-xl transition-all hover:shadow-lg hover:shadow-purple-500/20 shrink-0"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-            </svg>
-            Open in Chat
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href={`/dashboard/repos/${repoId}/graph`}
+              className="flex items-center gap-2 px-4 py-2 border border-zinc-800 bg-[#09090b]/40 hover:bg-zinc-900/50 text-zinc-300 text-sm font-medium rounded-xl transition-all"
+            >
+              <svg className="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
+              </svg>
+              View Graph
+            </Link>
+            <button
+              onClick={openInChat}
+              className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium rounded-xl transition-all hover:shadow-lg hover:shadow-purple-500/20"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+              Open in Chat
+            </button>
+          </div>
         </div>
 
         {/* Repo tree summary */}
@@ -273,6 +454,55 @@ export default function RepoDetailPage() {
               </div>
 
               {/* File content */}
+              {tourActive && tourStops[currentStopIndex] && (
+                <div className="bg-[#0b0b0e] border-b border-zinc-800 p-5 space-y-3 shrink-0">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-purple-400">Onboarding Tour — Stop {currentStopIndex + 1} of {tourStops.length}</span>
+                    <button
+                      onClick={() => {
+                        setTourActive(false);
+                        setSelectedFile(null);
+                      }}
+                      className="text-zinc-500 hover:text-white"
+                    >
+                      End Tour
+                    </button>
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-white">{tourStops[currentStopIndex].title}</h4>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{tourStops[currentStopIndex].explanation}</p>
+                  </div>
+                  <div className="flex items-center justify-between pt-2">
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handlePrevStop}
+                        disabled={currentStopIndex === 0}
+                        className="px-3 py-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30 disabled:hover:bg-zinc-900 text-zinc-300 text-xs font-semibold rounded-lg"
+                      >
+                        ← Back
+                      </button>
+                      <button
+                        onClick={handleNextStop}
+                        disabled={currentStopIndex === tourStops.length - 1}
+                        className="px-3 py-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 disabled:opacity-30 disabled:hover:bg-zinc-900 text-zinc-300 text-xs font-semibold rounded-lg"
+                      >
+                        Next →
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => {
+                        const file = tourStops[currentStopIndex].file_path;
+                        const query = `Explain how the code in ${file} works.`;
+                        router.push(`/dashboard/chat/new?repoId=${repoId}&q=${encodeURIComponent(query)}`);
+                      }}
+                      className="px-3 py-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-lg"
+                    >
+                      Ask AI about this stop
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex-1 overflow-auto">
                 {fileLoading ? (
                   <div className="flex items-center justify-center py-20">
@@ -295,16 +525,106 @@ export default function RepoDetailPage() {
               </div>
             </>
           ) : (
-            <div className="flex flex-col items-center justify-center h-full text-center px-6">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500/10 to-indigo-500/10 flex items-center justify-center mb-4">
-                <svg className="w-8 h-8 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-                </svg>
+            <div className="flex-1 overflow-auto p-8 w-full max-w-4xl mx-auto space-y-6">
+              <div className="flex items-start justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-white">Repository Overview</h2>
+                  <p className="text-xs text-zinc-500 mt-1">Select a file from the explorer sidebar to view its code, or explore the architectural structure below.</p>
+                </div>
+                <div className="flex gap-2">
+                  <Link
+                    href={`/dashboard/repos/${repoId}/health`}
+                    className="px-4 py-2 border border-zinc-800 bg-[#09090b]/40 hover:bg-zinc-900/50 text-zinc-300 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5"
+                  >
+                    <span>📊</span> Code Health
+                  </Link>
+                  <button
+                    onClick={startTour}
+                    disabled={tourLoading}
+                    className="px-4 py-2 border border-zinc-800 bg-[#09090b]/40 hover:bg-zinc-900/50 text-zinc-300 text-xs font-bold rounded-xl transition-all"
+                  >
+                    {tourLoading ? "Loading Tour..." : "🚀 Start Codebase Tour"}
+                  </button>
+                  <button
+                    onClick={exportDocs}
+                    disabled={exporting}
+                    className="px-4 py-2 border border-zinc-800 bg-purple-600/10 hover:bg-purple-600/20 text-purple-400 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <span>📦</span> {exporting ? "Exporting..." : "Export Static Docs"}
+                  </button>
+                </div>
               </div>
-              <h3 className="text-sm font-medium text-zinc-300 mb-1">Select a file to view</h3>
-              <p className="text-xs text-zinc-500 max-w-xs">
-                Click on a file in the sidebar to view its contents, or use &quot;Open in Chat&quot; to ask AI questions about this repository.
-              </p>
+
+              {exportToast && (
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] rounded-lg font-mono leading-normal">
+                  ✓ {exportToast}
+                </div>
+              )}
+
+              {/* PR Review Form Card */}
+              <div className="bg-[#0b0b0e] border border-zinc-800/80 rounded-2xl p-6 shadow-xl space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-400 text-sm">🤖</div>
+                  <div>
+                    <h3 className="text-xs font-semibold text-white">Automated PR Review Agent</h3>
+                    <p className="text-[10px] text-zinc-500 mt-0.5">Submit a Pull Request number to run static code analysis, locate bugs, and post inline comments to GitHub.</p>
+                  </div>
+                </div>
+
+                <form onSubmit={handlePRReview} className="flex gap-2">
+                  <input
+                    type="number"
+                    value={prNumber}
+                    onChange={(e) => setPrNumber(e.target.value)}
+                    placeholder="Enter PR Number (e.g. 1)"
+                    className="flex-1 bg-zinc-950/60 border border-zinc-900 rounded-xl px-4 py-2 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-purple-500/40"
+                  />
+                  <button
+                    type="submit"
+                    disabled={reviewLoading || !prNumber.trim()}
+                    className="px-5 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-zinc-900 disabled:text-zinc-600 text-white text-xs font-bold rounded-xl shadow-lg transition-all"
+                  >
+                    {reviewLoading ? "Reviewing..." : "Run AI Review"}
+                  </button>
+                </form>
+
+                {reviewToast && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] rounded-lg font-mono leading-normal">
+                    ✓ {reviewToast}
+                  </div>
+                )}
+              </div>
+
+              {/* Commit Summaries Card */}
+              {repo?.lastCommitSummary && (
+                <div className="bg-[#0b0b0e] border border-zinc-800/80 rounded-2xl p-6 shadow-xl space-y-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-400 text-sm">📝</div>
+                    <div>
+                      <h3 className="text-xs font-semibold text-white">Latest Synced Changes Summary</h3>
+                      <p className="text-[9px] text-zinc-500 mt-0.5">Semantic AI summary of commit logs indexed during the last sync cycle.</p>
+                    </div>
+                  </div>
+                  <div className="text-xs text-zinc-300 bg-zinc-950/40 border border-zinc-900/60 rounded-xl p-4 leading-relaxed font-sans">
+                    {repo.lastCommitSummary}
+                  </div>
+                </div>
+              )}
+
+              {diagramLoading ? (
+                <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-12 text-center text-xs text-zinc-500 font-mono animate-pulse">
+                  Analyzing codebase modules and composing Mermaid diagram...
+                </div>
+              ) : diagram ? (
+                <div className="space-y-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Architecture Diagram</h3>
+                  <MermaidRenderer chart={diagram} />
+                </div>
+              ) : (
+                <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-8 text-center text-xs text-zinc-500 font-mono">
+                  No architecture diagram available. Connect & sync a repository to compile one.
+                </div>
+              )}
             </div>
           )}
         </div>

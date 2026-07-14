@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { ConnectRepoModal } from '@/components/repos/ConnectRepoModal';
+import { parseGitHubProfileUrl } from '@/lib/mockApi';
 
 interface Repository {
   id: string;
@@ -50,6 +51,7 @@ export default function ReposPage() {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [modalInitialQuery, setModalInitialQuery] = useState('');
   const [syncing, setSyncing] = useState<Set<string>>(new Set());
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
@@ -120,6 +122,16 @@ export default function ReposPage() {
   const handleConnectByUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim()) return;
+
+    const url = repoUrl.trim();
+    const profileUser = parseGitHubProfileUrl(url);
+    if (profileUser) {
+      setModalInitialQuery(url);
+      setShowModal(true);
+      setRepoUrl('');
+      return;
+    }
+
     setConnectingUrl(true);
     try {
       const res = await api.post<{ success: boolean; data?: { repository: Repository }; error?: string }>('/api/repos/connect-url', { url: repoUrl });
@@ -219,7 +231,7 @@ export default function ReposPage() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid md:grid-cols-2 gap-6">
           {repos.map((repo, i) => {
             const status = STATUS_CONFIG[repo.indexStatus] ?? STATUS_CONFIG.pending;
             const isIndexing = repo.indexStatus === 'indexing';
@@ -229,98 +241,101 @@ export default function ReposPage() {
             return (
               <div
                 key={repo.id}
-                className="card-static p-5 hover:border-zinc-700 transition-all duration-200 group cursor-pointer"
+                className="bg-[#0b0b0e]/80 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl hover:border-purple-500/30 hover:shadow-[0_0_30px_-15px_rgba(168,85,247,0.3)] transition-all duration-300 group flex flex-col justify-between h-[210px] relative overflow-hidden"
                 style={{ animationDelay: `${i * 50}ms` }}
-                onClick={() => router.push(`/dashboard/repos/${repo.id}`)}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-2">
-                      <h3 className="text-white font-medium truncate font-mono text-sm group-hover:text-purple-300 transition-colors">
-                        {repo.fullName}
-                      </h3>
-                      {repo.isPrivate && (
-                        <span className="text-[10px] px-1.5 py-0.5 bg-zinc-800 text-zinc-400 rounded flex items-center gap-1 shrink-0">
-                          <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" /></svg>
-                          Private
-                        </span>
+                {/* Visual glow on hover */}
+                <div className="absolute -right-10 -top-10 w-24 h-24 bg-purple-500/10 rounded-full blur-2xl group-hover:bg-purple-500/20 transition-all duration-500" />
+                
+                <div>
+                  <div className="flex items-start justify-between gap-3 mb-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {repo.ownerAvatar ? (
+                        <img src={repo.ownerAvatar} alt="" className="w-8 h-8 rounded-xl ring-1 ring-zinc-800 shrink-0" />
+                      ) : (
+                        <div className="w-8 h-8 rounded-xl bg-purple-600/10 flex items-center justify-center text-purple-400 text-xs shrink-0 font-bold">
+                          {repo.fullName[0]?.toUpperCase()}
+                        </div>
                       )}
-                      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium flex items-center gap-1.5 ${status.color} shrink-0`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
-                        {status.label}
-                      </span>
+                      <h3
+                        onClick={() => router.push(`/dashboard/repos/${repo.id}`)}
+                        className="text-white font-semibold truncate font-mono text-sm group-hover:text-purple-400 transition-colors cursor-pointer"
+                      >
+                        {repo.fullName.split('/')[1] || repo.fullName}
+                      </h3>
                     </div>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium flex items-center gap-1 shrink-0 ${status.color}`}>
+                      <span className={`w-1 h-1 rounded-full ${status.dot}`} />
+                      {status.label}
+                    </span>
+                  </div>
 
-                    {repo.description && (
-                      <p className="text-xs text-zinc-500 mb-2 line-clamp-1">{repo.description}</p>
-                    )}
+                  {repo.description && (
+                    <p className="text-xs text-zinc-500 mb-3 line-clamp-2 pr-6 leading-relaxed">{repo.description}</p>
+                  )}
+                </div>
 
-                    <div className="flex items-center gap-4 text-xs text-zinc-500">
+                <div>
+                  {/* Progress bar for indexing */}
+                  {isIndexing && job ? (
+                    <div className="mb-4">
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-1">
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                          Indexing... {job.processedItems}/{job.totalItems ?? '?'} files
+                        </span>
+                        <span className="font-mono">{job.progress}%</span>
+                      </div>
+                      <div className="h-1 bg-zinc-850 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-700 progress-shimmer"
+                          style={{ width: `${job.progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500 mb-4 font-mono">
                       {repo.language && (
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: langColor }} />
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: langColor }} />
                           {repo.language}
                         </span>
                       )}
                       {repo.stars > 0 && <span>⭐ {repo.stars}</span>}
                       <span>{repo.totalFiles.toLocaleString()} files</span>
                       <span>{repo.totalChunks.toLocaleString()} chunks</span>
-                      {repo.lastIndexedAt && (
-                        <span>
-                          Last indexed {new Date(repo.lastIndexedAt).toLocaleDateString()}
-                        </span>
-                      )}
                     </div>
+                  )}
 
-                    {/* Progress bar for indexing */}
-                    {isIndexing && job && (
-                      <div className="mt-3">
-                        <div className="flex items-center justify-between text-xs text-zinc-400 mb-1.5">
-                          <span className="flex items-center gap-1.5">
-                            <div className="w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                            Indexing... {job.processedItems}/{job.totalItems ?? '?'} files
-                          </span>
-                          <span className="font-mono">{job.progress}%</span>
-                        </div>
-                        <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-700 progress-shimmer"
-                            style={{ width: `${job.progress}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 ml-4 shrink-0" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      onClick={() => router.push(`/dashboard/repos/${repo.id}`)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-zinc-700 text-zinc-300 rounded-lg hover:bg-zinc-800 transition-all"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                      </svg>
-                      Browse
-                    </button>
-                    <button
-                      onClick={() => handleSync(repo.id)}
-                      disabled={isIndexing || syncing.has(repo.id)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-zinc-700 text-zinc-300 rounded-lg hover:bg-zinc-800 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      <svg className={`w-3.5 h-3.5 ${syncing.has(repo.id) ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                      </svg>
-                      {syncing.has(repo.id) ? 'Syncing...' : 'Sync'}
-                    </button>
-                    <button
-                      onClick={() => handleDelete(repo.id)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-zinc-700 text-red-400 rounded-lg hover:bg-red-500/10 hover:border-red-800/50 transition-all"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                      Disconnect
-                    </button>
+                  {/* Actions footer */}
+                  <div className="flex items-center justify-between border-t border-zinc-900/60 pt-3.5" onClick={(e) => e.stopPropagation()}>
+                    <span className="text-[10px] text-zinc-600 font-mono">
+                      {repo.lastIndexedAt ? `Sync: ${new Date(repo.lastIndexedAt).toLocaleDateString()}` : 'Not synced'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => router.push(`/dashboard/repos/${repo.id}`)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-[11px] border border-zinc-800 text-zinc-300 rounded-xl hover:bg-zinc-900 hover:text-white transition-all font-medium"
+                      >
+                        Browse
+                      </button>
+                      <button
+                        onClick={() => handleSync(repo.id)}
+                        disabled={isIndexing || syncing.has(repo.id)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-[11px] border border-zinc-800 text-zinc-300 rounded-xl hover:bg-zinc-900 hover:text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+                      >
+                        <svg className={`w-3 h-3 ${syncing.has(repo.id) ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        {syncing.has(repo.id) ? 'Syncing...' : 'Sync'}
+                      </button>
+                      <button
+                        onClick={() => handleDelete(repo.id)}
+                        className="flex items-center gap-1 px-3 py-1.5 text-[11px] border border-zinc-800 text-red-400/80 rounded-xl hover:bg-red-500/10 hover:border-red-500/20 transition-all font-medium"
+                      >
+                        Disconnect
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -331,8 +346,12 @@ export default function ReposPage() {
 
       {showModal && (
         <ConnectRepoModal
-          onClose={() => setShowModal(false)}
+          onClose={() => {
+            setShowModal(false);
+            setModalInitialQuery('');
+          }}
           onConnected={handleConnected}
+          initialQuery={modalInitialQuery}
         />
       )}
 

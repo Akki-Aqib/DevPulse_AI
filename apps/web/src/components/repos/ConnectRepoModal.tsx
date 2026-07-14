@@ -16,9 +16,12 @@ interface GitHubRepoResult {
   ownerAvatar: string;
 }
 
+import { fetchGitHubUserRepos, parseGitHubProfileUrl } from '@/lib/mockApi';
+
 interface Props {
   onClose: () => void;
   onConnected: () => void;
+  initialQuery?: string;
 }
 
 type SearchResponse = { success: boolean; data: GitHubRepoResult[] };
@@ -28,10 +31,10 @@ const LANG_COLORS: Record<string, string> = {
   Go: '#00ADD8', Java: '#b07219', Ruby: '#701516',
 };
 
-export function ConnectRepoModal({ onClose, onConnected }: Props) {
+export function ConnectRepoModal({ onClose, onConnected, initialQuery }: Props) {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'search' | 'url'>('search');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery && !parseGitHubProfileUrl(initialQuery) ? initialQuery : '');
   const [repoUrl, setRepoUrl] = useState('');
   const [results, setResults] = useState<GitHubRepoResult[]>([]);
   const [userRepos, setUserRepos] = useState<GitHubRepoResult[]>([]);
@@ -46,12 +49,40 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
     inputRef.current?.focus();
   }, [activeTab]);
 
-  // Load user's repos on mount
+  // Load profile or default user repos on mount
   useEffect(() => {
+    if (initialQuery) {
+      const profileUser = parseGitHubProfileUrl(initialQuery);
+      if (profileUser) {
+        setActiveTab('search');
+        loadProfileRepos(profileUser);
+        return;
+      }
+    }
     if (user?.githubUsername) {
       loadUserRepos();
     }
-  }, [user?.githubUsername]);
+  }, [user?.githubUsername, initialQuery]);
+
+  const loadProfileRepos = async (username: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = user?.githubToken;
+      const repos = await fetchGitHubUserRepos(username, token);
+      if (repos && repos.length > 0) {
+        setResults(repos);
+        setQuery(username);
+      } else {
+        setError(`No repositories found for user @${username}`);
+        setResults([]);
+      }
+    } catch (err) {
+      setError(`Failed to fetch repositories for user @${username}`);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadUserRepos = async () => {
     setLoadingUserRepos(true);
@@ -115,7 +146,17 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
     setConnecting('url');
     setError(null);
     try {
-      const res = await api.post<{ success: boolean }>('/api/repos/connect-url', { url: repoUrl });
+      const url = repoUrl.trim();
+      const profileUser = parseGitHubProfileUrl(url);
+      if (profileUser) {
+        setActiveTab('search');
+        setRepoUrl('');
+        setConnecting(null);
+        loadProfileRepos(profileUser);
+        return;
+      }
+
+      const res = await api.post<{ success: boolean }>('/api/repos/connect-url', { url });
       if (res.success) {
         onConnected();
       } else {
@@ -145,16 +186,19 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
 
       {/* Modal */}
       <div
-        className="relative glass-strong rounded-2xl w-full max-w-lg mx-4 shadow-2xl shadow-black/40 animate-scale-in"
+        className="relative bg-[#09090b]/90 backdrop-blur-xl border border-zinc-800 rounded-3xl w-full max-w-lg mx-4 shadow-[0_0_50px_-12px_rgba(139,92,246,0.35)] animate-scale-in overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Connect GitHub repository"
       >
-        <div className="p-5 border-b border-zinc-800/60">
-          <div className="flex items-center justify-between mb-4">
+        {/* Glowing visual accent line */}
+        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-transparent via-purple-500 to-transparent" />
+
+        <div className="p-6 border-b border-zinc-800/40">
+          <div className="flex items-center justify-between mb-5">
             <div>
-              <h2 className="text-lg font-semibold text-white">Connect Repository</h2>
-              <p className="text-xs text-zinc-500 mt-0.5">
+              <h2 className="text-base font-bold text-white tracking-tight">Connect Repository</h2>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
                 {user?.githubUsername
                   ? `Showing repos for @${user.githubUsername}`
                   : 'Search and connect GitHub repositories'}
@@ -162,7 +206,7 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
             </div>
             <button
               onClick={onClose}
-              className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.05] transition-colors"
+              className="w-8 h-8 flex items-center justify-center rounded-xl text-zinc-500 hover:text-white hover:bg-white/[0.05] border border-transparent hover:border-zinc-800 transition-all"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -171,23 +215,23 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
           </div>
 
           {/* Tabs */}
-          <div className="flex gap-1 p-1 bg-zinc-900/50 rounded-xl mb-4">
+          <div className="flex gap-1.5 p-1 bg-zinc-950/80 border border-zinc-900/60 rounded-xl mb-5">
             <button
               onClick={() => setActiveTab('search')}
-              className={`flex-1 py-2 text-xs font-medium rounded-lg transition-all ${
+              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === 'search'
-                  ? 'bg-white/[0.08] text-white'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                  ? 'bg-purple-600/10 text-purple-400 border border-purple-500/20'
+                  : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
               }`}
             >
               🔍 Search Repos
             </button>
             <button
               onClick={() => setActiveTab('url')}
-              className={`flex-1 py-2 text-xs font-medium rounded-lg transition-all ${
+              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
                 activeTab === 'url'
-                  ? 'bg-white/[0.08] text-white'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                  ? 'bg-purple-600/10 text-purple-400 border border-purple-500/20'
+                  : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
               }`}
             >
               🔗 Paste URL
@@ -196,7 +240,7 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
 
           {activeTab === 'search' ? (
             <div className="relative">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-650" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
               <input
@@ -205,7 +249,7 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
                 placeholder="Search repositories..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="w-full pl-10 pr-3 py-2.5 bg-zinc-900/50 border border-zinc-700/60 rounded-xl text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-purple-500/50 focus:shadow-[0_0_0_3px_rgba(139,92,246,0.08)] transition-all"
+                className="w-full pl-11 pr-4 py-2.5 bg-zinc-950/60 border border-zinc-850 rounded-xl text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-purple-500/40 focus:shadow-[0_0_0_3px_rgba(139,92,246,0.08)] transition-all font-sans"
               />
             </div>
           ) : (
@@ -216,12 +260,12 @@ export function ConnectRepoModal({ onClose, onConnected }: Props) {
                 placeholder="https://github.com/owner/repo"
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
-                className="flex-1 px-3 py-2.5 bg-zinc-900/50 border border-zinc-700/60 rounded-xl text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-purple-500/50 focus:shadow-[0_0_0_3px_rgba(139,92,246,0.08)] transition-all font-mono"
+                className="flex-1 px-4 py-2.5 bg-zinc-950/60 border border-zinc-850 rounded-xl text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-purple-500/40 focus:shadow-[0_0_0_3px_rgba(139,92,246,0.08)] transition-all font-mono"
               />
               <button
                 type="submit"
                 disabled={!repoUrl.trim() || connecting === 'url'}
-                className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white text-xs font-medium rounded-xl transition-all shrink-0"
+                className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 disabled:bg-zinc-900 disabled:text-zinc-650 text-white text-xs font-semibold rounded-xl hover:shadow-lg hover:shadow-purple-500/20 transition-all shrink-0"
               >
                 {connecting === 'url' ? (
                   <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />

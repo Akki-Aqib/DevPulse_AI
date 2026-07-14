@@ -11,9 +11,10 @@ export async function POST(request: NextRequest) {
       repoName?: string;
       fileList?: string[];
       conversationHistory?: Array<{ role: string; content: string }>;
+      model?: string;
     };
 
-    const { question, repoContext, repoName, fileList, conversationHistory } = body;
+    const { question, repoContext, repoName, fileList, conversationHistory, model } = body;
 
     if (!question) {
       return Response.json({ error: 'Question is required' }, { status: 400 });
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
 
     // If no API key, use intelligent fallback
     if (!apiKey || apiKey === 'your-gemini-api-key') {
-      return generateFallbackResponse(question, repoContext, repoName, fileList);
+      return generateFallbackResponse(question, repoContext, repoName, fileList, model);
     }
 
     // Build context for the AI
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
     if (!response.ok) {
       const errorData = await response.text();
       console.error('Gemini API error:', errorData);
-      return generateFallbackResponse(question, repoContext, repoName, fileList);
+      return generateFallbackResponse(question, repoContext, repoName, fileList, model);
     }
 
     const data = await response.json() as {
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest) {
 
     return Response.json({
       content: aiResponse,
-      model: 'gemini-2.0-flash',
+      model: model || 'gemini-2.0-flash',
       tokensUsed: aiResponse.length / 4,
     });
   } catch (error) {
@@ -118,7 +119,7 @@ Your responses should:
   return prompt;
 }
 
-function generateFallbackResponse(question: string, repoContext?: string, repoName?: string, fileList?: string[]) {
+function generateFallbackResponse(question: string, repoContext?: string, repoName?: string, fileList?: string[], model?: string) {
   // Intelligent fallback that generates contextual responses without an API key
   const lower = question.toLowerCase();
   let response = '';
@@ -134,7 +135,7 @@ function generateFallbackResponse(question: string, repoContext?: string, repoNa
 
   return Response.json({
     content: response,
-    model: 'fallback',
+    model: model || 'fallback',
     tokensUsed: response.length / 4,
   });
 }

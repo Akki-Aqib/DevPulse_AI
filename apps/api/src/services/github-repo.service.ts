@@ -226,3 +226,76 @@ export async function searchUserRepos(
       r.name.toLowerCase().includes(q),
   );
 }
+
+/**
+ * Fetch a PR diff as raw text.
+ */
+export async function getPullRequestDiff(
+  owner: string,
+  repo: string,
+  prNumber: number,
+  token: string,
+): Promise<string> {
+  const url = `${GITHUB_API}/repos/${owner}/${repo}/pulls/${prNumber}`;
+  const response = await axios.get<string>(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github.diff",
+      "X-GitHub-Api-Version": API_VERSION,
+    },
+    timeout: 30_000,
+  });
+  return response.data;
+}
+
+/**
+ * Submit structured review comments back to a GitHub PR.
+ */
+export async function submitPullRequestReview(
+  owner: string,
+  repo: string,
+  prNumber: number,
+  token: string,
+  body: string,
+  comments: Array<{ path: string; line: number; body: string }>,
+): Promise<void> {
+  const url = `${GITHUB_API}/repos/${owner}/${repo}/pulls/${prNumber}/reviews`;
+  
+  const formattedComments = comments.map(c => ({
+    path: c.path,
+    line: c.line,
+    body: c.body,
+    side: "RIGHT",
+  }));
+
+  await axios.post(
+    url,
+    {
+      body,
+      event: "COMMENT",
+      comments: formattedComments,
+    },
+    {
+      headers: headers(token),
+      timeout: 30_000,
+    },
+  );
+}
+
+/**
+ * Compare two commits and return commit messages.
+ */
+export async function getCompareCommits(
+  owner: string,
+  repo: string,
+  base: string,
+  head: string,
+  token: string,
+): Promise<string[]> {
+  const url = `${GITHUB_API}/repos/${owner}/${repo}/compare/${base}...${head}`;
+  const response = await axios.get<{ commits: Array<{ commit: { message: string } }> }>(url, {
+    headers: headers(token),
+    timeout: 20_000,
+  });
+  return (response.data.commits || []).map((c) => c.commit.message);
+}

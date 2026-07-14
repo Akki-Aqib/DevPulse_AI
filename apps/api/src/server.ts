@@ -7,6 +7,7 @@ import { db } from "./lib/db.js";
 import { redis } from "./lib/redis.js";
 import { initWebSocket } from "./lib/websocket.js";
 import { worker } from "./workers/indexing.worker.js";
+import { prReviewWorker } from "./workers/pr-review.worker.js";
 
 const PORT = Number(process.env["API_PORT"]) || 4000;
 
@@ -29,6 +30,7 @@ async function bootstrap() {
 
     // Start indexing worker
     logger.info("✓ Indexing worker started");
+    logger.info("✓ PR Review worker started");
 
     server.listen(PORT, () => {
       logger.info(`✓ API server running on http://localhost:${PORT}`);
@@ -44,6 +46,7 @@ async function bootstrap() {
 process.on("SIGTERM", async () => {
   logger.info("SIGTERM received — shutting down gracefully");
   await worker.close();
+  await prReviewWorker.close();
   await redis.quit();
   process.exit(0);
 });

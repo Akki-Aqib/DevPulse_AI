@@ -20,6 +20,7 @@ const querySchema = z.object({
   question: z.string().min(1).max(2000),
   repositoryId: z.string().uuid(),
   sessionId: z.string().uuid().optional(),
+  model: z.string().optional(),
 });
 
 // ─── POST /api/query — Execute RAG query ─────────────────────
@@ -31,7 +32,7 @@ queryRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const { question, repositoryId, sessionId } = req.body as z.infer<typeof querySchema>;
+      const { question, repositoryId, sessionId, model } = req.body as z.infer<typeof querySchema>;
 
       // Verify user owns this repo
       const [repo] = await db
@@ -62,6 +63,12 @@ queryRouter.post(
         sessionId: currentSessionId,
         role: "user",
         content: question,
+        tokensUsed: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        model: model || null,
+        costUsd: 0,
+        latencyMs: 0,
       });
 
       // Proxy SSE stream from AI service
@@ -72,6 +79,7 @@ queryRouter.post(
           repo_id: repositoryId,
           session_id: currentSessionId,
           stream: true,
+          model,
         },
         {
           responseType: "stream",
@@ -89,6 +97,9 @@ queryRouter.post(
       let fullContent = "";
       let sources: unknown[] = [];
       let tokensUsed = 0;
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let responseModel = "gpt-4o";
       let latencyMs = 0;
 
       const stream = aiResponse.data as NodeJS.ReadableStream;
@@ -109,6 +120,9 @@ queryRouter.post(
                 sources = data["files"] as unknown[];
               } else if (data["type"] === "done") {
                 tokensUsed = (data["tokens_used"] as number) ?? 0;
+                promptTokens = (data["prompt_tokens"] as number) ?? 0;
+                completionTokens = (data["completion_tokens"] as number) ?? 0;
+                responseModel = (data["model"] as string) ?? "gpt-4o";
                 latencyMs = (data["latency_ms"] as number) ?? 0;
               }
             } catch { /* ignore parse errors for partial chunks */ }
@@ -117,6 +131,22 @@ queryRouter.post(
       });
 
       stream.on("end", async () => {
+        // Calculate cost
+        let promptRate = 5.00;
+        let completionRate = 15.00;
+        const lower = responseModel.toLowerCase();
+        if (lower.includes("gpt-3.5") || lower.includes("mini")) {
+          promptRate = 0.15;
+          completionRate = 0.60;
+        } else if (lower.includes("gpt-4o")) {
+          promptRate = 5.00;
+          completionRate = 15.00;
+        } else if (lower.includes("claude-3-5")) {
+          promptRate = 3.00;
+          completionRate = 15.00;
+        }
+        const costUsd = (promptTokens / 1_000_000) * promptRate + (completionTokens / 1_000_000) * completionRate;
+
         // Save assistant message to DB
         try {
           await db.insert(queryMessages).values({
@@ -125,6 +155,10 @@ queryRouter.post(
             content: fullContent,
             sources: JSON.stringify(sources),
             tokensUsed,
+            promptTokens,
+            completionTokens,
+            model: responseModel || null,
+            costUsd,
             latencyMs,
           });
 
@@ -224,4 +258,68 @@ queryRouter.get(
       next(err);
     }
   },
+);
+
+// ─── GET /api/query/usage — Get token usage and cumulative cost ───
+queryRouter.get(
+  "/usage",
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.id;
+      
+      const userMessages = await db
+        .select({
+          model: queryMessages.model,
+          tokensUsed: queryMessages.tokensUsed,
+          promptTokens: queryMessages.promptTokens,
+          completionTokens: queryMessages.completionTokens,
+          costUsd: queryMessages.costUsd,
+          role: queryMessages.role,
+        })
+        .from(queryMessages)
+        .innerJoin(querySessions, eq(queryMessages.sessionId, querySessions.id))
+        .where(eq(querySessions.userId, userId));
+        
+      const assistantMsgs = userMessages.filter(m => m.role === "assistant");
+      
+      let totalQueries = assistantMsgs.length;
+      let totalTokens = 0;
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let totalCost = 0;
+      
+      const breakdown: Record<string, { queries: number; tokens: number; cost: number }> = {};
+      
+      for (const msg of assistantMsgs) {
+        const modelName = msg.model || "gpt-4o";
+        totalTokens += msg.tokensUsed;
+        totalPromptTokens += msg.promptTokens;
+        totalCompletionTokens += msg.completionTokens;
+        totalCost += msg.costUsd;
+        
+        if (!breakdown[modelName]) {
+          breakdown[modelName] = { queries: 0, tokens: 0, cost: 0 };
+        }
+        breakdown[modelName]!.queries += 1;
+        breakdown[modelName]!.tokens += msg.tokensUsed;
+        breakdown[modelName]!.cost += msg.costUsd;
+      }
+      
+      res.json({
+        success: true,
+        data: {
+          totalQueries,
+          totalTokens,
+          totalPromptTokens,
+          totalCompletionTokens,
+          totalCost,
+          breakdown
+        }
+      });
+      return;
+    } catch (err) {
+      next(err);
+    }
+  }
 );

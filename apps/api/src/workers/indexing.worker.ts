@@ -12,6 +12,7 @@ import {
   getFileContent,
   getLatestCommitSha,
   detectChangedFiles,
+  getCompareCommits,
   type GitHubTreeItem,
 } from "../services/github-repo.service.js";
 
@@ -194,6 +195,18 @@ async function processFullIndex(
     await updateJobProgress(repositoryId, dbJobId, progress, processed, totalFiles);
   }
 
+  // Generate and save architecture diagram
+  let diagram: string | null = null;
+  try {
+    logger.info(`Generating architecture diagram for repo ${repositoryId}...`);
+    const resp = await axios.get(`${AI_SERVICE_URL}/graph/${repositoryId}/mermaid`, {
+      timeout: 60_000,
+    });
+    diagram = resp.data;
+  } catch (err) {
+    logger.error(`Failed to generate diagram during full index for repo ${repositoryId}:`, err);
+  }
+
   // Update repository record
   await db
     .update(repositories)
@@ -204,6 +217,7 @@ async function processFullIndex(
       indexStatus: "indexed",
       lastIndexedAt: new Date(),
       updatedAt: new Date(),
+      ...(diagram ? { diagram } : {}),
     })
     .where(eq(repositories.id, repositoryId));
 
@@ -275,6 +289,22 @@ async function processDeltaIndex(
     await updateJobProgress(repositoryId, dbJobId, progress, processed, totalFiles);
   }
 
+  // Fetch and summarize delta commits
+  let commitSummary: string | null = null;
+  try {
+    const commitMessages = await getCompareCommits(owner, repoName, repo.lastIndexedSha, latestSha, token);
+    if (commitMessages && commitMessages.length > 0) {
+      logger.info(`Fetched ${commitMessages.length} commit messages, generating summary...`);
+      const summaryResp = await axios.post<{ summary: string }>(`${AI_SERVICE_URL}/query/summarize-commits`, {
+        commits: commitMessages,
+        repo_id: repositoryId,
+      }, { timeout: 25_000 });
+      commitSummary = summaryResp.data.summary;
+    }
+  } catch (err) {
+    logger.error(`Failed to generate commit summaries for repo ${repositoryId}:`, err);
+  }
+
   await db
     .update(repositories)
     .set({
@@ -284,6 +314,7 @@ async function processDeltaIndex(
       indexStatus: "indexed",
       lastIndexedAt: new Date(),
       updatedAt: new Date(),
+      ...(commitSummary ? { lastCommitSummary: commitSummary } : {}),
     })
     .where(eq(repositories.id, repositoryId));
 

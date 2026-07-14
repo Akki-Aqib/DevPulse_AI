@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import { mockApi } from '@/lib/mockApi';
 
 export default function SettingsPage() {
   const { user, logout } = useAuth();
@@ -15,6 +16,41 @@ export default function SettingsPage() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [responseLength, setResponseLength] = useState('balanced');
   const [codeTheme, setCodeTheme] = useState('github-dark');
+  const [defaultModel, setDefaultModel] = useState('gpt-4o');
+  const [usage, setUsage] = useState<any>(null);
+  const [loadingUsage, setLoadingUsage] = useState(true);
+
+  // Load Preferences & Usage
+  useEffect(() => {
+    const prefs = mockApi.getPreferences() as any;
+    if (prefs) {
+      if (prefs.responseLength) setResponseLength(prefs.responseLength);
+      if (prefs.codeTheme) setCodeTheme(prefs.codeTheme);
+      if (prefs.defaultModel) setDefaultModel(prefs.defaultModel);
+    }
+
+    async function loadUsage() {
+      try {
+        const res = await api.get<{ success: boolean; data: any }>('/api/query/usage');
+        if (res && res.data) {
+          setUsage(res.data);
+        }
+      } catch (err) {
+        console.error('Failed to load usage:', err);
+      } finally {
+        setLoadingUsage(false);
+      }
+    }
+    void loadUsage();
+  }, []);
+
+  const handleSavePreference = (key: string, value: string) => {
+    mockApi.setPreferences({ [key]: value });
+    if (key === 'responseLength') setResponseLength(value);
+    if (key === 'codeTheme') setCodeTheme(value);
+    if (key === 'defaultModel') setDefaultModel(value);
+    showToast('Preference saved successfully');
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -151,12 +187,28 @@ export default function SettingsPage() {
         <div className="card-static p-5 space-y-5">
           <div className="flex items-center justify-between">
             <div>
+              <div className="text-sm font-medium">Default Chat Model</div>
+              <div className="text-xs text-zinc-500 mt-0.5">Which LLM model to request for codebase chats</div>
+            </div>
+            <select
+              value={defaultModel}
+              onChange={(e) => handleSavePreference('defaultModel', e.target.value)}
+              className="bg-zinc-900/50 border border-zinc-700 text-sm text-white rounded-xl px-3 py-2 focus:outline-none focus:border-purple-500/50 cursor-pointer"
+            >
+              <option value="gpt-4o">gpt-4o (Premium)</option>
+              <option value="gpt-3.5-turbo">gpt-3.5-turbo (Budget)</option>
+              <option value="claude-3-5-sonnet">claude-3-5-sonnet (Advanced)</option>
+            </select>
+          </div>
+          <div className="border-t border-zinc-800/40" />
+          <div className="flex items-center justify-between">
+            <div>
               <div className="text-sm font-medium">Response length</div>
               <div className="text-xs text-zinc-500 mt-0.5">How detailed AI responses should be</div>
             </div>
             <select
               value={responseLength}
-              onChange={(e) => setResponseLength(e.target.value)}
+              onChange={(e) => handleSavePreference('responseLength', e.target.value)}
               className="bg-zinc-900/50 border border-zinc-700 text-sm text-white rounded-xl px-3 py-2 focus:outline-none focus:border-purple-500/50 cursor-pointer"
             >
               <option value="concise">Concise</option>
@@ -172,7 +224,7 @@ export default function SettingsPage() {
             </div>
             <select
               value={codeTheme}
-              onChange={(e) => setCodeTheme(e.target.value)}
+              onChange={(e) => handleSavePreference('codeTheme', e.target.value)}
               className="bg-zinc-900/50 border border-zinc-700 text-sm text-white rounded-xl px-3 py-2 focus:outline-none focus:border-purple-500/50 cursor-pointer"
             >
               <option value="github-dark">GitHub Dark</option>
@@ -194,6 +246,60 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+      </section>
+
+      {/* Cost & Usage Tracking */}
+      <section className="mb-8">
+        <h2 className="text-xs font-medium text-zinc-500 uppercase tracking-widest mb-4">LLM Usage & Cost Tracking</h2>
+        {loadingUsage ? (
+          <div className="card-static p-6 text-center text-xs text-zinc-500 font-mono animate-pulse">
+            Loading usage statistics...
+          </div>
+        ) : usage ? (
+          <div className="card-static p-5 space-y-6">
+            <div className="grid grid-cols-3 gap-4 text-center">
+              <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-xl p-4">
+                <div className="text-[10px] text-zinc-500 uppercase font-semibold">Total Queries</div>
+                <div className="text-xl font-bold text-white mt-1 font-mono">{usage.totalQueries}</div>
+              </div>
+              <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-xl p-4">
+                <div className="text-[10px] text-zinc-500 uppercase font-semibold">Tokens Spent</div>
+                <div className="text-xl font-bold text-white mt-1 font-mono">
+                  {usage.totalTokens >= 1000 ? `${(usage.totalTokens / 1000).toFixed(1)}k` : usage.totalTokens}
+                </div>
+              </div>
+              <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-xl p-4">
+                <div className="text-[10px] text-zinc-500 uppercase font-semibold">Accrued Cost</div>
+                <div className="text-xl font-bold text-emerald-400 mt-1 font-mono">${Number(usage.totalCost).toFixed(4)}</div>
+              </div>
+            </div>
+
+            {/* Model Breakdown */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-zinc-400">Usage Breakdown per Model</h3>
+              <div className="space-y-2">
+                {Object.entries(usage.breakdown || {}).map(([modelName, stats]: [string, any]) => (
+                  <div key={modelName} className="flex items-center justify-between text-xs bg-zinc-950/40 border border-zinc-900/80 rounded-xl p-3">
+                    <span className="font-mono text-purple-400 font-semibold">{modelName}</span>
+                    <div className="flex gap-4 text-zinc-400">
+                      <span>{stats.queries} queries</span>
+                      <span className="text-emerald-400 font-mono">${Number(stats.cost).toFixed(4)}</span>
+                    </div>
+                  </div>
+                ))}
+                {Object.keys(usage.breakdown || {}).length === 0 && (
+                  <div className="text-center text-[10px] text-zinc-600 py-3 font-mono">
+                    No active model telemetry logs.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="card-static p-6 text-center text-xs text-zinc-500 font-mono">
+            Failed to compile usage telemetry.
+          </div>
+        )}
       </section>
 
       {/* Session */}

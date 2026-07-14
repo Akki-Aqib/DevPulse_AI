@@ -5,7 +5,7 @@ import structlog
 
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.routers import health, query, index
+from app.routers import health, query, index, graph
 
 configure_logging()
 log = structlog.get_logger()
@@ -37,3 +37,4 @@ app.add_middleware(
 app.include_router(health.router, prefix="/health", tags=["health"])
 app.include_router(query.router, prefix="/query", tags=["query"])
 app.include_router(index.router, prefix="/index", tags=["index"])
+app.include_router(graph.router, prefix="/graph", tags=["graph"])

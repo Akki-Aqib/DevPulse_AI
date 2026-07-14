@@ -44,9 +44,10 @@ class LLMService:
         context: str,
         question: str,
         language: str = "mixed",
+        model: str | None = None,
     ) -> AsyncGenerator[str, None]:
         """
-        Stream a completion response from GPT-4o.
+        Stream a completion response from the selected model.
         Yields content chunks as they arrive.
         """
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
@@ -56,7 +57,7 @@ class LLMService:
 
         try:
             stream = await self._client.chat.completions.create(
-                model=self._model,
+                model=model or self._model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
@@ -98,6 +99,74 @@ class LLMService:
         )
 
         return response.choices[0].message.content or ""
+
+    async def generate_mermaid(self, summary_text: str) -> str:
+        """Generates a Mermaid.js diagram representing the code architecture."""
+        system_prompt = (
+            "You are an expert system architect.\n"
+            "Your task is to generate a valid Mermaid.js 'graph TD' diagram summarizing the codebase architecture, modules, layers, and dependencies.\n"
+            "Analyze the list of files, classes, methods, and import relations provided.\n\n"
+            "## Guidelines\n"
+            "1. Group related components/files into clear visual 'subgraph' boundaries (e.g. backend, frontend, components, utils, router).\n"
+            "2. Draw arrows '-->' representing import dependencies or call flows between components.\n"
+            "3. Keep the diagram readable, concise, and clean (limit to 12-18 core nodes, summarizing details).\n"
+            "4. Return ONLY valid Mermaid syntax starting with 'graph TD' inside a code block. Do NOT write any prose or explanations."
+        )
+
+        response = await self._client.chat.completions.create(
+            model=self._model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Here is the directory symbol and import list:\n\n{summary_text}"},
+            ],
+            temperature=0.2,
+            max_tokens=1500,
+        )
+
+        content = response.choices[0].message.content or ""
+        import re
+        m = re.search(r"```mermaid\s*(.*?)\s*```", content, re.DOTALL | re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m_generic = re.search(r"```\s*(.*?)\s*```", content, re.DOTALL | re.IGNORECASE)
+        if m_generic:
+            return m_generic.group(1).strip()
+        return content.strip()
+
+    async def generate_tour(self, summary_text: str) -> str:
+        """Generates a structured list of tour stops for onboarding a contributor."""
+        system_prompt = (
+            "You are an expert onboarding engineer.\n"
+            "Your task is to analyze the codebase structure and create a step-by-step guided tour of the core entry points, routing, and database modules.\n"
+            "Identify the 4-6 most important files a contributor should inspect first, ordering them logically from entry point (e.g. server.ts, main.py) to internal handlers.\n\n"
+            "For each stop, provide:\n"
+            "1. The exact file path.\n"
+            "2. A descriptive title (e.g., 'API Router Root' or 'AST Code Parser Service').\n"
+            "3. A concise explanation (2-3 sentences) detailing the file's responsibilities and why it is critical.\n\n"
+            "Return ONLY a valid JSON list matching this schema:\n"
+            '[{"file_path": "string", "title": "string", "explanation": "string"}]\n'
+            "Do NOT wrap it in markdown code blocks. Do NOT output any other text or explanations."
+        )
+
+        response = await self._client.chat.completions.create(
+            model=self._model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Here is the codebase structure summary:\n\n{summary_text}"},
+            ],
+            temperature=0.2,
+            max_tokens=1500,
+        )
+
+        content = response.choices[0].message.content or "[]"
+        import re
+        m = re.search(r"```json\s*(.*?)\s*```", content, re.DOTALL | re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        m_generic = re.search(r"```\s*(.*?)\s*```", content, re.DOTALL | re.IGNORECASE)
+        if m_generic:
+            return m_generic.group(1).strip()
+        return content.strip()
 
 
 # Singleton

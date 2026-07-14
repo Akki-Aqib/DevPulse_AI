@@ -13,6 +13,7 @@ import { healthRouter } from "./routes/health.js";
 import { authRouter } from "./routes/auth.js";
 import { repoRouter } from "./routes/repositories.js";
 import { queryRouter } from "./routes/query.js";
+import { slackRouter } from "./routes/slack.js";
 
 const app: Express = express();
 
@@ -45,6 +46,7 @@ app.use("/health", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/repos", repoRouter);
 app.use("/api/query", queryRouter);
+app.use("/api/slack", slackRouter);
 
 // More routes added in Phase 7+
 

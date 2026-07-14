@@ -90,6 +90,39 @@ class ApiClient {
       return { success: true, data: results } as T;
     }
 
+    if (path.match(/^\/api\/repos\/[^/]+\/graph$/) && method === 'GET') {
+      const id = path.split('/')[3]!;
+      const data = mockApi.getRepoGraph(id);
+      return { success: true, data } as T;
+    }
+
+    if (path.match(/^\/api\/repos\/[^/]+\/diagram$/) && method === 'GET') {
+      const id = path.split('/')[3]!;
+      const diagram = mockApi.getRepoDiagram(id);
+      return { success: true, diagram } as T;
+    }
+
+    if (path.match(/^\/api\/repos\/[^/]+\/review-pr$/) && method === 'POST') {
+      return { success: true, jobId: "review-job-mock" } as T;
+    }
+
+    if (path.match(/^\/api\/repos\/[^/]+\/tour$/) && method === 'GET') {
+      const id = path.split('/')[3]!;
+      const tour = mockApi.getRepoTour(id);
+      return { success: true, tour } as T;
+    }
+
+    if (path.match(/^\/api\/repos\/[^/]+\/health$/) && method === 'GET') {
+      const id = path.split('/')[3]!;
+      const data = mockApi.getRepoHealth(id);
+      return { success: true, data } as T;
+    }
+
+    if (path.match(/^\/api\/query\/usage$/) && method === 'GET') {
+      const data = mockApi.getQueryUsage();
+      return { success: true, data } as T;
+    }
+
     if (path.match(/^\/api\/repos\/[^/]+\/sync$/) && method === 'POST') {
       const id = path.split('/')[3]!;
       mockApi.syncRepo(id);

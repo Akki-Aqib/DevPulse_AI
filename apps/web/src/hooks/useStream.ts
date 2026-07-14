@@ -62,6 +62,9 @@ export function useStream() {
       });
 
       try {
+        const prefs = mockApi.getPreferences() as any;
+        const defaultModel = prefs?.defaultModel || 'gpt-4o';
+
         // Call our Next.js API route which proxies to Gemini
         const response = await fetch('/api/chat', {
           method: 'POST',
@@ -72,6 +75,7 @@ export function useStream() {
             repoName: repoName || mockApi.getRepo(repositoryId)?.fullName,
             fileList: fileList || undefined,
             conversationHistory: conversationHistory || undefined,
+            model: defaultModel,
           }),
           signal: controller.signal,
         });

@@ -1,6 +1,6 @@
 import {
   pgTable, uuid, text, varchar, boolean,
-  integer, timestamp, pgEnum, index, uniqueIndex, jsonb,
+  integer, timestamp, pgEnum, index, uniqueIndex, jsonb, real,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -64,6 +64,8 @@ export const repositories = pgTable("repositories", {
   totalChunks:      integer("total_chunks").notNull().default(0),
   totalFiles:       integer("total_files").notNull().default(0),
   lastIndexedAt:    timestamp("last_indexed_at", { withTimezone: true }),
+  diagram:          text("diagram"),
+  lastCommitSummary: text("last_commit_summary"),
   createdAt:        timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt:        timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -112,6 +114,10 @@ export const queryMessages = pgTable("query_messages", {
   content:    text("content").notNull(),
   sources:    text("sources"),
   tokensUsed: integer("tokens_used").notNull().default(0),
+  promptTokens: integer("prompt_tokens").notNull().default(0),
+  completionTokens: integer("completion_tokens").notNull().default(0),
+  model:      varchar("model", { length: 50 }),
+  costUsd:    real("cost_usd").notNull().default(0),
   latencyMs:  integer("latency_ms").notNull().default(0),
   createdAt:  timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
